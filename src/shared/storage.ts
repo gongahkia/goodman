@@ -3,6 +3,7 @@ import { ok, err } from './result';
 import type { Result } from './result';
 import type { Settings, ProviderConfig } from './messages';
 import { STORAGE_VERSION } from './constants';
+import { DEFAULT_MODELS, LEGACY_DEFAULT_MODELS } from '@providers/models';
 import type { PageAnalysisRecord } from './page-analysis';
 import type { AgreementDocument } from './documents';
 import {
@@ -17,6 +18,7 @@ import {
   normalizePageAnalysis,
   normalizePageAnalysisTabs,
   normalizePendingNotifications,
+  normalizeTermsMonitors,
 } from './page-state-validation';
 
 export interface CachedSummary {
@@ -53,6 +55,15 @@ export interface VersionEntry {
   sourceText?: string;
 }
 
+/** Opt-in background check of one domain's legal page; text fingerprints only, no provider calls. */
+export interface TermsMonitor {
+  url: string;
+  baselineHash: string | null;
+  lastCheckedAt: number;
+  lastChangedAt: number | null;
+  failures: number;
+}
+
 export interface PendingNotification {
   domain: string;
   addedRedFlags: number;
@@ -67,6 +78,7 @@ export interface StorageSchema {
   pageAnalysisTabs: Record<string, string>;
   versionHistory: Record<string, VersionEntry[]>;
   textRetention: Record<string, boolean>;
+  termsMonitors: Record<string, TermsMonitor>;
   domainNotificationPreferences: Record<string, boolean>;
   domainPreferences: Record<string, DomainPreferences>;
   domainBlacklist: string[];
@@ -85,9 +97,9 @@ export const DEFAULT_SETTINGS: Settings = {
   analysisMode: 'ask',
   activeProvider: 'openai',
   providers: {
-    openai: { apiKey: '', model: 'gpt-4o' },
-    claude: { apiKey: '', model: 'claude-sonnet-4-20250514' },
-    gemini: { apiKey: '', model: 'gemini-1.5-pro' },
+    openai: { apiKey: '', model: DEFAULT_MODELS.openai },
+    claude: { apiKey: '', model: DEFAULT_MODELS.claude },
+    gemini: { apiKey: '', model: DEFAULT_MODELS.gemini },
     ollama: { apiKey: '', model: '', baseUrl: 'http://localhost:11434' },
     custom: { apiKey: '', model: '', baseUrl: '' },
     fixture: { apiKey: '', model: 'fixture-v1' },
@@ -108,6 +120,7 @@ const STORAGE_DEFAULTS: StorageSchema = {
   pageAnalysisTabs: {},
   versionHistory: {},
   textRetention: {},
+  termsMonitors: {},
   domainNotificationPreferences: {},
   domainPreferences: {},
   domainBlacklist: [],
@@ -120,6 +133,22 @@ const STORAGE_DEFAULTS: StorageSchema = {
 type MigrationFn = () => Promise<void>;
 
 const MIGRATIONS: Record<number, MigrationFn> = {
+  // 4 -> 5: replace retired shipped default models, only where the user kept the old default
+  4: async () => {
+    const result = await chrome.storage.local.get('settings');
+    const settings = result['settings'] as Record<string, unknown> | undefined;
+    const providers = settings?.['providers'] as Record<string, ProviderConfig> | undefined;
+    if (!settings || !providers) return;
+    let changed = false;
+    for (const name of Object.keys(LEGACY_DEFAULT_MODELS) as Array<keyof typeof LEGACY_DEFAULT_MODELS>) {
+      const config = providers[name];
+      if (config && config.model === LEGACY_DEFAULT_MODELS[name]) {
+        providers[name] = { ...config, model: DEFAULT_MODELS[name] };
+        changed = true;
+      }
+    }
+    if (changed) await chrome.storage.local.set({ settings: { ...settings, providers } });
+  },
   // 3 -> 4: text retention is local and opt-in; discard unknown/legacy text fields.
   3: () =>
     withStorageLock('versionHistory', async () => {
@@ -209,6 +238,7 @@ export async function getStorage<K extends keyof StorageSchema>(
     if (key === 'pageAnalysisTabs') return ok(normalizePageAnalysisTabs(value) as StorageSchema[K]);
     if (key === 'pendingNotifications')
       return ok(normalizePendingNotifications(value) as StorageSchema[K]);
+    if (key === 'termsMonitors') return ok(normalizeTermsMonitors(value) as StorageSchema[K]);
     if (key === 'domainBlacklist')
       return ok((Array.isArray(value) ? value.filter(isHistoryDomain) : []) as StorageSchema[K]);
     return ok(value ?? STORAGE_DEFAULTS[key]);

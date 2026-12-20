@@ -71,11 +71,15 @@ describe('GeminiProvider', () => {
     expect(result.data.redFlags).toHaveLength(1);
     expect(result.data.redFlags[0].category).toBe('data_selling');
 
-    const expectedUrl = `${BASE_URL}/models/gemini-1.5-pro:generateContent?key=gm-test-key`;
+    const expectedUrl = `${BASE_URL}/models/gemini-1.5-pro:generateContent`;
     expect(fetchMock).toHaveBeenCalledWith(
       expectedUrl,
-      expect.objectContaining({ method: 'POST' })
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-goog-api-key': 'gm-test-key' }),
+      })
     );
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain('gm-test-key');
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body.contents).toEqual([{ parts: [{ text: 'Analyze this document.' }] }]);
     expect(body.systemInstruction).toEqual({ parts: [{ text: 'Analyze this.' }] });
@@ -131,8 +135,9 @@ describe('GeminiProvider', () => {
     expect(valid).toBe(true);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      `${BASE_URL}/models?key=gm-real-key`,
+      `${BASE_URL}/models`,
       expect.objectContaining({
+        headers: { 'x-goog-api-key': 'gm-real-key' },
         signal: expect.any(AbortSignal),
         credentials: 'omit',
         referrerPolicy: 'no-referrer',

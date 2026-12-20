@@ -32,7 +32,7 @@ describe('provider settings', () => {
     await flush();
 
     expect(getStoredSettings().activeProvider).toBe('ollama');
-    expect(container.textContent).toContain('Ollama (Local) Configuration');
+    expect(container.textContent).toContain('Ollama (Local) settings');
     expect(container.textContent).toContain('Base URL');
     expect(container.textContent).not.toContain('API Key');
   });
@@ -148,7 +148,7 @@ function getProviderRadio(
 
 function getTestButton(container: HTMLElement): HTMLButtonElement {
   return Array.from(container.querySelectorAll('button')).find(
-    (button) => button.textContent === 'Test'
+    (button) => button.textContent === 'Test connection'
   ) as HTMLButtonElement;
 }
 

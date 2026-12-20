@@ -3,6 +3,7 @@ import { sourceQuoteUrl } from '@shared/documents';
 import type { ManualAnalysisInput } from '@shared/messages';
 import type { Summary } from '@providers/types';
 import { renderOnboarding } from '@popup/onboarding';
+import { isVerifiedFlag } from '@summarizer/severity';
 import { renderHistoryPanel } from '@popup/history';
 import { renderCacheSettings } from '@popup/settings/cache';
 import { renderDetectionSettings } from '@popup/settings/detection';
@@ -29,6 +30,7 @@ import {
   iconClock,
   iconZap,
   iconTerminal,
+  iconArrowRight,
 } from '@popup/icons';
 import type { Settings } from '@shared/messages';
 import type { WorkspaceRoute } from '@shared/messages';
@@ -202,6 +204,8 @@ function render(container: HTMLElement): void {
     renderWorkspace(container);
   } else {
     renderPopup(container);
+    const sourcePicker = createDocumentPicker();
+    if (sourcePicker) container.appendChild(sourcePicker); // source switching is secondary to the verdict
     if (!state.loading && state.analysis?.status !== 'analyzing')
       container.appendChild(createManualAnalysis());
   }
@@ -211,9 +215,6 @@ function render(container: HTMLElement): void {
 // ========== POPUP MODE ==========
 
 function renderPopup(container: HTMLElement): void {
-  container.appendChild(createCompactHeader());
-  const sourcePicker = createDocumentPicker();
-  if (sourcePicker) container.appendChild(sourcePicker);
   const banner = createNotificationBanner();
   if (banner) container.appendChild(banner);
 
@@ -253,8 +254,9 @@ function renderPopup(container: HTMLElement): void {
         createCompactActionState(
           iconSettings(28),
           'Provider setup required',
-          state.analysis.error ?? 'Configure a provider in Settings.',
-          'Open Settings',
+          state.analysis.error ??
+            'Choose a model provider in settings before Goodman can summarize this agreement.',
+          'Open settings',
           showSettings
         )
       );
@@ -270,8 +272,8 @@ function renderPopup(container: HTMLElement): void {
           state.analysis.error ?? 'Try again shortly or switch providers.',
           'Retry',
           handleAnalyze,
-          'Settings',
-          showSettings
+          true,
+          true
         )
       );
       break;
@@ -292,7 +294,7 @@ function renderPopup(container: HTMLElement): void {
           iconShield(28),
           'Analysis cancelled',
           'The analysis was stopped before it could finish.',
-          'Analyze Again',
+          'Analyze again',
           handleAnalyze
         )
       );
@@ -309,137 +311,160 @@ function renderPopup(container: HTMLElement): void {
   }
 }
 
-function createCompactHeader(): HTMLElement {
-  const header = createElement('div', 'tc-compact-header');
-  const brand = createElement('div', 'tc-header-brand');
-  const logo = createElement('img', 'tc-header-logo') as HTMLImageElement;
-  logo.src = chrome.runtime.getURL('icons/goodman-48.png');
-  logo.alt = 'Goodman';
-  const name = createElement('span', 'tc-header-name', 'Goodman');
-  appendChildren(brand, logo, name);
-  const domainText = getCurrentDomain();
-  const isRealDomain = domainText && !domainText.startsWith('chrome') && domainText.includes('.');
-  if (isRealDomain) {
-    const domain = createPill(domainText, 'muted');
-    domain.classList.add('tc-domain-chip');
-    appendChildren(header, brand, domain);
-  } else {
-    header.appendChild(brand);
-  }
-  return header;
-}
-
 function createScoreCard(summary: Summary, analysis: PageAnalysisRecord): HTMLElement {
-  const wrapper = createElement('div');
-  // score hero
-  const hero = createElement('div', 'tc-score-hero');
-  const significant = summary.redFlags.filter((flag) => flag.severity === 'high').length;
-  hero.appendChild(
-    createElement(
-      'div',
-      'tc-concern-count',
-      `${summary.redFlags.length} concern${summary.redFlags.length === 1 ? '' : 's'} · ${significant} significant`
-    )
-  );
-  const icon = createElement('div', cx('tc-score-icon', `tc-score-icon--${summary.severity}`));
-  icon.innerHTML = iconShieldCheck(26);
-  const label = createElement(
-    'div',
-    cx('tc-score-label', `tc-score-label--${summary.severity}`),
-    summary.redFlags.length ? `${summary.severity} concern level` : 'No concerns identified'
-  );
-  const stats = createElement('div', 'tc-stats-row');
-  const flagCount = createElement(
-    'span',
-    undefined,
-    `${summary.redFlags.length} red flag${summary.redFlags.length !== 1 ? 's' : ''}`
-  );
-  const dot = createElement('span', 'tc-stats-dot');
-  const pointCount = createElement(
-    'span',
-    undefined,
-    `${summary.keyPoints.length} key point${summary.keyPoints.length !== 1 ? 's' : ''}`
-  );
-  appendChildren(stats, flagCount, dot, pointCount);
-  appendChildren(hero, icon, label, stats);
-  wrapper.appendChild(hero);
-  wrapper.appendChild(
-    createElement(
-      'p',
-      'tc-option-copy',
-      'AI summaries may miss clauses. Review the original agreement.'
-    )
-  );
-  // summary excerpt
-  const excerpt = createElement('p', 'tc-summary-excerpt', summary.summary);
-  wrapper.appendChild(excerpt);
-  // red flags preview — show all high-severity flags first, then fill to 5
+  const wrapper = createElement('div', 'tc-page');
+  wrapper.appendChild(createVerdict(summary));
+  wrapper.appendChild(createElement('p', 'tc-summary-excerpt', summary.summary));
   if (summary.redFlags.length > 0) {
     const flagSection = createElement('div', 'tc-flag-preview');
-    const highFlags = summary.redFlags.filter((f) => f.severity === 'high');
-    const otherFlags = summary.redFlags.filter((f) => f.severity !== 'high');
-    const maxPreview = 5;
-    const flagsToShow = [...highFlags, ...otherFlags].slice(
-      0,
-      Math.max(maxPreview, highFlags.length)
-    );
-    for (const flag of flagsToShow) {
+    const ordered = [...summary.redFlags].sort(
+      (a, b) =>
+        Number(isVerifiedFlag(b)) - Number(isVerifiedFlag(a)) ||
+        (FLAG_RANK[b.severity] ?? 0) - (FLAG_RANK[a.severity] ?? 0)
+    ); // quoted, then most severe first
+    const maxPreview = 4;
+    for (const flag of ordered.slice(0, maxPreview)) {
+      const verified = isVerifiedFlag(flag);
       const taxonomy = groupRedFlagsByClauseTaxonomy(
         [flag],
         state.settings?.clauseTaxonomyWeights
       )[0];
       const row = createElement(
         'div',
-        cx('tc-flag-preview-row', `tc-flag-preview-row--${flag.severity}`)
+        cx(
+          'tc-flag-preview-row',
+          `tc-flag-preview-row--${flag.severity}`,
+          !verified && 'tc-flag-preview-row--unverified'
+        )
       );
       if (taxonomy) row.title = taxonomy.category.description;
-      const fname = createElement(
-        'span',
-        'tc-flag-preview-name',
-        flag.category.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
+      if (verified) makeClauseTrigger(row, flag.quote);
+      const head = createElement('div', 'tc-flag-preview-head');
+      appendChildren(
+        head,
+        createElement('span', 'tc-flag-preview-name', formatCategory(flag.category)),
+        createElement(
+          'span',
+          cx('tc-flag-preview-severity', `tc-flag-preview-severity--${flag.severity}`),
+          capitalize(flag.severity)
+        )
       );
-      const fsev = createElement(
-        'span',
-        cx('tc-flag-preview-severity', `tc-flag-preview-severity--${flag.severity}`),
-        flag.severity
+      row.appendChild(head);
+      row.appendChild(
+        verified
+          ? createQuote(flag.quote, 'tc-flag-preview-quote')
+          : createElement('p', 'tc-unverified-note', 'No matching quote in the agreement text')
       );
-      appendChildren(row, fname, fsev);
       flagSection.appendChild(row);
     }
-    const hidden = summary.redFlags.length - flagsToShow.length;
+    const hidden = ordered.length - maxPreview;
     if (hidden > 0) {
-      flagSection.appendChild(createElement('span', 'tc-flag-preview-more', `+${hidden} more`));
+      flagSection.appendChild(
+        createElement('span', 'tc-flag-preview-more', `${hidden} more in the full review`)
+      );
     }
-    flagSection.appendChild(
-      createElement('p', 'tc-flag-disclaimer', 'Risk labels are flags, not legal advice.')
-    );
     wrapper.appendChild(flagSection);
   }
-  // metadata
-  const meta = createElement('div', 'tc-meta-row');
-  meta.appendChild(createPill(`${formatToken(analysis.sourceType)}`, 'default'));
-  const confPill = createPill(
-    analysis.detectionType === 'manual' ? 'Selected by you' : 'Detected locally',
-    'default'
+  wrapper.appendChild(
+    createElement(
+      'p',
+      'tc-flag-disclaimer',
+      'AI summaries can miss clauses, and these flags are not legal advice. Read the original before you agree.'
+    )
   );
-  confPill.title = 'Detection identifies candidate text; it does not measure legal safety.';
-  meta.appendChild(confPill);
-  meta.appendChild(createPill(`Updated ${formatTimestamp(analysis.updatedAt)}`, 'muted'));
+  const meta = createElement('div', 'tc-meta-row');
+  meta.appendChild(createPill(`Source: ${formatToken(analysis.sourceType)}`, 'default'));
   wrapper.appendChild(meta);
   return wrapper;
+}
+
+const FLAG_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+
+function createVerdict(summary: Summary): HTMLElement {
+  const verified = summary.redFlags.filter(isVerifiedFlag);
+  const verdict = createElement(
+    'div',
+    cx('tc-verdict', summary.redFlags.length > 0 && `tc-verdict--${summary.severity}`)
+  );
+  verdict.appendChild(
+    createElement(
+      'h2',
+      'tc-verdict-title',
+      summary.redFlags.length ? `${capitalize(summary.severity)} concern` : 'No red flags found'
+    )
+  );
+  const total = summary.redFlags.length;
+  const unquoted = total - verified.length;
+  const count = total
+    ? `${total} red flag${total === 1 ? '' : 's'}${unquoted ? `, ${unquoted} without a matching quote` : ', each backed by a quote'}`
+    : 'Nothing in the text matched a red-flag category.';
+  verdict.appendChild(createElement('p', 'tc-verdict-count', count));
+  return verdict;
+}
+
+function makeClauseTrigger(row: HTMLElement, quote: string): void {
+  row.classList.add('tc-flag-preview-row--link');
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.setAttribute('aria-label', `Show this clause in the agreement: ${quote.slice(0, 80)}`);
+  const go = (): void => void revealClause(quote);
+  row.addEventListener('click', go);
+  row.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    go();
+  });
+}
+
+// scroll to and mark the clause in the open tab; fall back to the source page with a text fragment
+async function revealClause(quote: string): Promise<void> {
+  const tabId = state.tabId;
+  if (tabId !== null) {
+    try {
+      const response = (await chrome.tabs.sendMessage(
+        tabId,
+        { type: 'HIGHLIGHT_QUOTE', payload: { quote } },
+        { frameId: state.analysis?.frameId ?? 0 }
+      )) as { ok?: boolean; data?: { found?: boolean } } | undefined;
+      if (response?.data?.found) {
+        if (surfaceMode === 'popup') window.close(); // get out of the way of the highlight
+        else void chrome.tabs.update(tabId, { active: true });
+        return;
+      }
+    } catch (e) {
+      console.warn('[Goodman] highlight request failed:', e);
+    }
+  }
+  const doc = state.analysis?.document;
+  if (doc) void chrome.tabs.create({ url: sourceQuoteUrl(doc, quote) });
+  else announceStatus('That clause is no longer on this page.');
+}
+
+function createQuote(quote: string, className: string): HTMLElement {
+  const block = createElement('blockquote', className);
+  block.appendChild(createElement('span', 'tc-mark', quote));
+  return block;
+}
+
+function formatCategory(category: string): string {
+  return capitalize(category.replace(/_/g, ' '));
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function createCompactIdleState(): HTMLElement {
   const card = createElement('div', 'tc-state-card');
   const icon = createIcon(iconShield(32), 'tc-state-icon');
-  const title = createElement('div', 'tc-state-title', 'No T&C detected');
+  const title = createElement('div', 'tc-state-title', 'No agreement found on this page');
   const copy = createElement(
     'p',
     'tc-state-copy',
-    'Analyze this page, select text, or paste an agreement below. Automatic detection may miss some pages.'
+    'Detection can miss some pages. Analyze the page anyway, or paste the text or a link below.'
   );
   const actions = createElement('div', 'tc-state-actions');
-  actions.appendChild(createButton('Analyze This Page', 'primary', handleAnalyze));
+  actions.appendChild(createButton('Analyze this page', 'primary', handleAnalyze));
   appendChildren(card, icon, title, copy, actions);
   return card;
 }
@@ -447,15 +472,15 @@ function createCompactIdleState(): HTMLElement {
 function createCompactWelcome(): HTMLElement {
   const card = createElement('div', 'tc-state-card');
   const icon = createIcon(iconShield(32), 'tc-state-icon');
-  const title = createElement('div', 'tc-state-title', 'Welcome to Goodman');
+  const title = createElement('div', 'tc-state-title', 'Set up a provider to start');
   const copy = createElement(
     'p',
     'tc-state-copy',
-    'Configure your provider to detect, summarize, and track T&C changes.'
+    'Goodman finds terms on this device, then sends them to a model you choose: a cloud API key or a local model such as Ollama.'
   );
   const actions = createElement('div', 'tc-state-actions');
-  actions.appendChild(createButton('Open Providers', 'primary', showSettings));
-  actions.appendChild(createButton('Analyze This Page', 'secondary', handleAnalyze));
+  actions.appendChild(createButton('Choose a provider', 'primary', showSettings));
+  actions.appendChild(createButton('Analyze this page', 'secondary', handleAnalyze));
   appendChildren(card, icon, title, copy, actions);
   return card;
 }
@@ -466,11 +491,23 @@ function createCompactErrorState(error: string): HTMLElement {
   const title = createElement('div', 'tc-state-title', 'Something went wrong');
   const copy = createElement('p', 'tc-state-copy', mapErrorToActionable(error));
   const actions = createElement('div', 'tc-state-actions');
-  actions.appendChild(createButton('Retry', 'primary', handleAnalyze));
-  actions.appendChild(createButton('Providers', 'secondary', showSettings));
+  appendChildren(actions, retryIconButton(), settingsIconButton());
   appendChildren(card, icon, title, copy, actions);
   return card;
 }
+
+function createIconButton(svg: string, label: string, onClick: () => void): HTMLButtonElement {
+  const btn = createElement('button', 'tc-icon-btn') as HTMLButtonElement;
+  btn.type = 'button';
+  btn.setAttribute('aria-label', label);
+  btn.title = label; // tooltip mirrors the accessible name
+  btn.appendChild(createIcon(svg));
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+const retryIconButton = (): HTMLButtonElement => createIconButton(iconRefresh(16), 'Retry', () => handleAnalyze());
+const settingsIconButton = (): HTMLButtonElement => createIconButton(iconSettings(16), 'Open provider settings', showSettings);
 
 function createCompactActionState(
   iconSvg: string,
@@ -478,18 +515,20 @@ function createCompactActionState(
   bodyText: string,
   primaryLabel: string,
   primaryAction: () => void,
-  secondaryLabel?: string,
-  secondaryAction?: () => void
+  withSettings = false,
+  primaryAsIcon = false
 ): HTMLElement {
   const card = createElement('div', 'tc-state-card');
   const icon = createIcon(iconSvg, 'tc-state-icon');
   const title = createElement('div', 'tc-state-title', titleText);
   const copy = createElement('p', 'tc-state-copy', bodyText);
   const actions = createElement('div', 'tc-state-actions');
-  actions.appendChild(createButton(primaryLabel, 'primary', primaryAction));
-  if (secondaryLabel && secondaryAction) {
-    actions.appendChild(createButton(secondaryLabel, 'secondary', secondaryAction));
-  }
+  actions.appendChild(
+    primaryAsIcon
+      ? createIconButton(iconRefresh(16), primaryLabel, primaryAction)
+      : createButton(primaryLabel, 'primary', primaryAction)
+  );
+  if (withSettings) actions.appendChild(settingsIconButton());
   appendChildren(card, icon, title, copy, actions);
   return card;
 }
@@ -540,12 +579,12 @@ function createAnalyzingCard(label: string): HTMLElement {
 
 function createActionBar(): HTMLElement {
   const bar = createElement('div', 'tc-action-bar');
-  const detailBtn = createButton('Open Workspace', 'primary', () => {
+  const detailBtn = createButton('Open full review', 'primary', () => {
     void handleKeepOpen('current').catch((e) => console.warn('[Goodman] keep open failed:', e));
   });
   const refreshBtn = createElement('button', 'tc-icon-btn') as HTMLButtonElement;
   refreshBtn.type = 'button';
-  refreshBtn.setAttribute('aria-label', 'Re-analyze page');
+  refreshBtn.setAttribute('aria-label', 'Analyze this page again');
   refreshBtn.appendChild(createIcon(iconRefresh(16)));
   refreshBtn.addEventListener('click', () => handleAnalyze());
   const settingsBtn = createElement('button', 'tc-icon-btn') as HTMLButtonElement;
@@ -563,6 +602,8 @@ function createActionBar(): HTMLElement {
   logsBtn.setAttribute('aria-label', 'Open diagnostics workspace');
   logsBtn.appendChild(createIcon(iconTerminal(16)));
   logsBtn.addEventListener('click', showLogs);
+  for (const btn of [refreshBtn, settingsBtn, historyBtn, logsBtn])
+    btn.title = btn.getAttribute('aria-label') ?? '';
   appendChildren(bar, detailBtn, refreshBtn, settingsBtn, historyBtn, logsBtn);
   return bar;
 }
@@ -581,7 +622,7 @@ function createNotificationBanner(): HTMLElement | null {
       ? `Terms changed on ${current.domain}`
       : `${state.pendingNotifications.length} domain${state.pendingNotifications.length > 1 ? 's' : ''} with T&C changes`
   );
-  const btn = createButton('History', 'ghost', () =>
+  const btn = createIconButton(iconArrowRight(16), 'Review changes', () =>
     showHistory(resolveNotificationTargetDomain())
   );
   appendChildren(banner, text, btn);
@@ -621,7 +662,7 @@ const WORKSPACE_COPY: Record<WorkspaceRoute, { title: string; subtitle: string }
   monitoring: {
     title: 'Monitoring',
     subtitle:
-      'Check for agreement changes when you visit and analyze. Goodman does not check sites while you are away.',
+      'Get told when a site changes its terms. Goodman compares new versions when you analyze, and can recheck sites you choose every few days.',
   },
   data: {
     title: 'Data & privacy',
@@ -836,8 +877,9 @@ function renderCurrentPageWorkspace(container: HTMLElement): void {
         createCompactActionState(
           iconSettings(28),
           'Provider setup required',
-          state.analysis.error ?? 'Configure a provider in Settings.',
-          'Open Settings',
+          state.analysis.error ??
+            'Choose a model provider in settings before Goodman can summarize this agreement.',
+          'Open settings',
           showSettings
         )
       );
@@ -853,8 +895,8 @@ function renderCurrentPageWorkspace(container: HTMLElement): void {
           state.analysis.error ?? 'Try again shortly.',
           'Retry',
           handleAnalyze,
-          'Settings',
-          showSettings
+          true,
+          true
         )
       );
       break;
@@ -875,7 +917,7 @@ function renderCurrentPageWorkspace(container: HTMLElement): void {
           iconShield(28),
           'Analysis cancelled',
           'The analysis was stopped before it could finish.',
-          'Analyze Again',
+          'Analyze again',
           handleAnalyze
         )
       );
@@ -891,18 +933,14 @@ function renderCurrentPageWorkspace(container: HTMLElement): void {
 
 function createPanelSummaryView(summary: Summary, analysis: PageAnalysisRecord): HTMLElement {
   const card = createElement('section', 'tc-card');
-  const topline = createElement('div', 'tc-summary-topline');
-  topline.appendChild(createSeverityPill(summary.severity));
-  topline.appendChild(createPill(`Updated ${formatTimestamp(analysis.updatedAt)}`, 'muted'));
-  const heading = createSectionHeading('Summary', 'AI-generated summary of detected terms.');
-  const metaRow = createMetadataRow(analysis);
   const summaryCopy = createElement('p', 'tc-summary-copy', summary.summary);
-  appendChildren(card, topline, heading, metaRow, summaryCopy);
+  summaryCopy.style.marginTop = '12px';
+  const metaRow = createMetadataRow(analysis);
+  metaRow.style.marginTop = '10px';
+  appendChildren(card, createVerdict(summary), summaryCopy, metaRow);
   if (summary.keyPoints.length > 0) {
     card.appendChild(createDivider());
-    card.appendChild(
-      createKeyPointsSection(summary.keyPoints, `Key Points (${summary.keyPoints.length})`)
-    );
+    card.appendChild(createKeyPointsSection(summary.keyPoints, 'Key points'));
   }
   if (summary.redFlags.length > 0) {
     card.appendChild(createDivider());
@@ -929,7 +967,7 @@ function createPanelLoadingState(label: string): HTMLElement {
   );
   card.appendChild(progressSection);
   const actions = createElement('div', 'tc-state-actions');
-  actions.appendChild(createButton('Open Settings', 'ghost', showSettings));
+  actions.appendChild(createButton('Open settings', 'ghost', showSettings));
   card.appendChild(actions);
   if (state.analysisStartedAt) {
     if (loadingInterval) clearInterval(loadingInterval);
@@ -946,11 +984,7 @@ function createPanelErrorState(error: string): HTMLElement {
   const title = createElement('div', 'tc-state-title', 'Something went wrong');
   const copy = createElement('p', 'tc-state-copy', mapErrorToActionable(error));
   const actions = createElement('div', 'tc-state-actions');
-  appendChildren(
-    actions,
-    createButton('Retry', 'primary', handleAnalyze),
-    createButton('Settings', 'secondary', showSettings)
-  );
+  appendChildren(actions, retryIconButton(), settingsIconButton());
   appendChildren(card, title, copy, actions);
   return card;
 }
@@ -1002,13 +1036,11 @@ function createLogStream(logs: PageAnalysisLogEntry[]): HTMLElement {
 
 function createKeyPointsSection(points: string[], title: string): HTMLElement {
   const section = createElement('section');
-  section.appendChild(
-    createSectionHeading(title, 'Structured takeaways from the detected legal language.')
-  );
+  section.appendChild(createSectionHeading(title, 'What the agreement says, in plain terms.'));
   const list = createElement('div', 'tc-list');
   for (const point of points) {
     const row = createElement('div', 'tc-list-item');
-    const bullet = createElement('span', 'tc-list-bullet', '+');
+    const bullet = createElement('span', 'tc-list-bullet', '–');
     const copy = createElement('p', 'tc-list-copy', point);
     appendChildren(row, bullet, copy);
     list.appendChild(row);
@@ -1023,7 +1055,10 @@ function createRedFlagsSection(
 ): HTMLElement {
   const section = createElement('section');
   section.appendChild(
-    createSectionHeading(`Red Flags (${flags.length})`, 'Risk labels are flags, not legal advice.')
+    createSectionHeading(
+      `Red flags (${flags.length})`,
+      'Highlighted text is quoted from the agreement. A dashed rule means no matching quote was found, so check the original.'
+    )
   );
   const stack = createElement('div', 'tc-flag-stack');
   const groups = groupRedFlagsByClauseTaxonomy(flags, weights);
@@ -1037,7 +1072,7 @@ function createRedFlagsSection(
       header,
       createElement('span', 'tc-taxonomy-swatch'),
       createElement('span', 'tc-taxonomy-title', group.category.label),
-      createPill(`weight ${weights[group.category.id]}`, 'muted')
+      createPill(`Weight ${weights[group.category.id]}`, 'muted')
     );
     groupEl.appendChild(header);
     for (const flag of group.flags) {
@@ -1059,11 +1094,16 @@ function createRedFlagCard(flag: {
   severity: string;
   quote: string;
 }): HTMLElement {
+  const verified = flag.quote.trim().length > 0;
   const card = createElement(
     'div',
-    cx('tc-flag-card', isExpandableSeverity(flag.severity) && `tc-flag-card--${flag.severity}`)
+    cx(
+      'tc-flag-card',
+      isSeverity(flag.severity) && `tc-flag-card--${flag.severity}`,
+      !verified && 'tc-flag-card--unverified'
+    )
   );
-  const categoryLabel = flag.category.replace(/_/g, ' ');
+  const categoryLabel = formatCategory(flag.category);
   const detailsId = `tc-flag-details-${(redFlagCardId += 1)}`;
   card.setAttribute('role', 'button');
   card.setAttribute('tabindex', '0');
@@ -1084,22 +1124,26 @@ function createRedFlagCard(flag: {
   const desc = createElement('p', 'tc-flag-description', flag.description);
   appendChildren(header, titleWrap, severityPill);
   details.appendChild(desc);
-  if (flag.quote) {
-    details.appendChild(createElement('blockquote', 'tc-flag-quote', flag.quote));
+  if (verified) {
+    details.appendChild(createQuote(flag.quote, 'tc-flag-quote'));
     if (state.analysis?.document) {
       const link = createElement('a', 'tc-source-link', 'View original clause');
       link.href = sourceQuoteUrl(state.analysis.document, flag.quote);
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.addEventListener('click', (event) => event.stopPropagation());
+      link.addEventListener('click', (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        void revealClause(flag.quote);
+      });
       details.appendChild(link);
     }
   } else
     details.appendChild(
       createElement(
         'p',
-        'tc-flag-description',
-        'No verified quotation available. Check the original before relying on this finding.'
+        'tc-unverified-note',
+        'No matching quote was found in the agreement text. Check the original before relying on this flag.'
       )
     );
   appendChildren(card, header, details);
@@ -1135,18 +1179,11 @@ function configureProgressTrack(track: HTMLElement, value: number, label: string
 function createMetadataRow(analysis: PageAnalysisRecord): HTMLElement {
   const row = createElement('div', 'tc-meta-row');
   row.appendChild(createPill(`Source: ${formatToken(analysis.sourceType)}`, 'default'));
-  row.appendChild(createPill(`Detection: ${formatToken(analysis.detectionType)}`, 'default'));
-  row.appendChild(
-    createPill(
-      analysis.detectionType === 'manual' ? 'Selected by you' : 'Detected locally',
-      'default'
-    )
-  );
   return row;
 }
 
 function createSeverityPill(severity: string): HTMLElement {
-  return createPill(severity.toUpperCase(), isSeverity(severity) ? severity : 'default');
+  return createPill(capitalize(severity), isSeverity(severity) ? severity : 'default');
 }
 
 function createDivider(): HTMLElement {
@@ -1511,10 +1548,6 @@ function isSeverity(value: string): value is 'low' | 'medium' | 'high' | 'critic
   return value === 'low' || value === 'medium' || value === 'high' || value === 'critical';
 }
 
-function isExpandableSeverity(value: string): value is 'low' | 'medium' | 'high' {
-  return value === 'low' || value === 'medium' || value === 'high';
-}
-
 // ========== BOOTSTRAP ==========
 
 function bootstrap(): void {
@@ -1543,13 +1576,16 @@ function createDocumentPicker(): HTMLElement | null {
   const label = createElement(
     'p',
     'tc-option-copy',
-    `${reviewed} of ${sources.length} sources reviewed. Each summary covers one source.`
+    sources.length > 1
+      ? `${reviewed} of ${sources.length} agreements on this page reviewed. This summary covers `
+      : 'Summarized from '
   );
   const source = createElement('a', 'tc-source-link', analysis.document.title);
   source.href = analysis.document.url;
   source.target = '_blank';
   source.rel = 'noopener noreferrer';
-  appendChildren(section, label, source);
+  label.append(source, '.');
+  section.appendChild(label);
   if (analysis.document.kind === 'selection')
     section.appendChild(
       createElement(
@@ -1586,10 +1622,10 @@ function createDocumentPicker(): HTMLElement | null {
     const siteMode = createElement('select', 'tc-select');
     siteMode.setAttribute('aria-label', 'Analysis mode for this site');
     for (const [value, title] of [
-      ['inherit', 'This site: use default mode'],
-      ['detect_only', 'This site: detect only'],
-      ['ask', 'This site: ask before analysis'],
-      ['automatic', 'This site: automatically analyze'],
+      ['inherit', 'Use my default'],
+      ['detect_only', 'Only point out agreements'],
+      ['ask', 'Ask before analyzing'],
+      ['automatic', 'Analyze automatically'],
     ]) {
       const option = createElement('option', '', title);
       option.value = value!;
@@ -1608,7 +1644,12 @@ function createDocumentPicker(): HTMLElement | null {
         });
       })();
     });
-    section.appendChild(siteMode);
+    siteMode.id = 'tc-site-mode';
+    const siteLabel = createElement('label', 'tc-field-label', `On ${domain}`);
+    siteLabel.setAttribute('for', siteMode.id);
+    const field = createElement('div', 'tc-field');
+    appendChildren(field, siteLabel, siteMode);
+    section.appendChild(field);
   }
   return section;
 }
@@ -1674,18 +1715,32 @@ function createConsentState(): HTMLElement {
     return createCompactActionState(
       iconSettings(28),
       'Provider setup required',
-      'Configure a provider in Settings.',
-      'Open Settings',
+      'Choose a model provider in settings before Goodman can summarize this agreement.',
+      'Open settings',
       showSettings
     );
   }
+  const large = state.analysis?.largeDocument;
+  const textHash = state.analysis?.textHash;
+  if (large && textHash)
+    return createCompactActionState(
+      iconShield(28),
+      'Long agreement',
+      `This agreement is long: about ${large.requests} requests to your provider (${large.chunks} sections plus a merge). Your provider may bill for each one.`,
+      `Analyze with ${large.requests} requests`,
+      () => {
+        void sendToBackground({ type: 'APPROVE_LARGE_ANALYSIS', payload: { textHash } }).then(() =>
+          handleAnalyze()
+        );
+      },
+      true
+    );
   return createCompactActionState(
     iconShield(28),
     'Agreement found',
-    'Detection happened on this device. Analyze to send this agreement to your selected provider; provider usage may be billed.',
-    'Analyze Agreement',
+    'Found on this device. Analyzing sends the agreement text to your provider, which may bill for it.',
+    'Analyze agreement',
     handleAnalyze,
-    'Settings',
-    showSettings
+    true
   );
 }

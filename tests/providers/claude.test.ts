@@ -124,12 +124,67 @@ describe('ClaudeProvider', () => {
     expect(valid).toBe(true);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      API_URL,
+      'https://api.anthropic.com/v1/models',
       expect.objectContaining({
-        method: 'POST',
         headers: expect.objectContaining({ 'x-api-key': 'sk-real-key' }),
       })
     );
+  });
+
+  it('sends the browser-access header and no structured output for legacy models', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(validClaudeResponse()));
+    vi.stubGlobal('fetch', fetchMock);
+    await provider.summarize('prompt', defaultOptions());
+    const reqInit = fetchMock.mock.calls[0]?.[1];
+    expect(reqInit.headers).toMatchObject({ 'anthropic-dangerous-direct-browser-access': 'true' });
+    const body = JSON.parse(String(reqInit.body));
+    expect(body.output_config).toBeUndefined();
+    expect(body.max_tokens).toBe(256);
+  });
+
+  it('uses structured output, low effort and a thinking-safe max_tokens on current models', async () => {
+    const thinkingResponse = {
+      stop_reason: 'end_turn',
+      content: [{ type: 'thinking', thinking: '' }, ...validClaudeResponse().content],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(thinkingResponse));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await new ClaudeProvider('sk-test-key').summarize(
+      'prompt',
+      defaultOptions({ model: '' })
+    );
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body));
+    expect(body.model).toBe('claude-sonnet-5-5');
+    expect(body.output_config.effort).toBe('low');
+    expect(body.output_config.format.type).toBe('json_schema');
+    expect(body.max_tokens).toBeGreaterThanOrEqual(16000);
+  });
+
+  it('reports refusals and truncation instead of parsing partial output', async () => {
+    for (const [stop_reason, code] of [
+      ['refusal', 'PROVIDER_ERROR'],
+      ['max_tokens', 'INVALID_RESPONSE'],
+    ]) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse({ ...validClaudeResponse(), stop_reason }))
+      );
+      const result = await provider.summarize('prompt', defaultOptions());
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(code);
+    }
+  });
+
+  it('gives up retrying when retry-after exceeds the wait cap', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ error: 'rate limited' }, 429, { 'retry-after': '120' })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await provider.summarize('prompt', defaultOptions());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('RATE_LIMIT');
   });
 
   it('validateApiKey returns false on network failure', async () => {

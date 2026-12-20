@@ -32,11 +32,11 @@ const PROVIDER_LABELS: Record<ProviderName, string> = {
 };
 
 const PROVIDER_DESCRIPTIONS: Record<ProviderName, string> = {
-  openai: 'Use your own OpenAI account and model selection.',
-  claude: 'Point Goodman at Anthropic for stronger legal summarization.',
-  gemini: 'Use a Gemini model if that is already in your workflow.',
-  ollama: 'Run analysis against a local Ollama model on your machine.',
-  custom: 'Connect any OpenAI-compatible endpoint or internal proxy.',
+  openai: 'Uses your OpenAI API key. Usage is billed by OpenAI.',
+  claude: 'Uses your Anthropic API key. Usage is billed by Anthropic.',
+  gemini: 'Uses your Google AI Studio API key. Usage is billed by Google.',
+  ollama: 'Runs a model on this computer through Ollama. No API key or usage bill.',
+  custom: 'Any OpenAI-compatible server, such as LM Studio, llama.cpp or a company proxy.',
 };
 
 export async function renderProviderSettings(
@@ -125,13 +125,13 @@ function renderProviderConfig(
 
   appendChildren(
     container,
-    createElement('div', 'tc-callout-title', `${PROVIDER_LABELS[name] ?? name} Configuration`),
+    createElement('div', 'tc-callout-title', `${PROVIDER_LABELS[name] ?? name} settings`),
     createElement(
       'p',
       'tc-callout-copy',
       name === 'ollama'
-        ? 'Set the local model endpoint and model name that Goodman should call.'
-        : 'Fill in the credentials and model details that should be used for analysis.'
+        ? 'Start Ollama, pull a model, then enter its name here.'
+        : 'Changes save as you type. The key stays in this browser profile.'
     )
   );
 
@@ -154,7 +154,7 @@ function renderProviderConfig(
 
   fieldGroup.appendChild(createModelField(name, draftConfig));
   container.appendChild(fieldGroup);
-  const test = createButton('Test', 'secondary', () => {
+  const test = createButton('Test connection', 'secondary', () => {
     void runProviderValidation(name, test, draftConfig);
   });
   test.setAttribute('aria-label', `Test ${name} provider connection`);
@@ -184,15 +184,16 @@ function renderProviderConfig(
         sample.disabled = false;
       });
   });
+  const actions = createElement('div', 'tc-inline-controls');
+  appendChildren(actions, test, sample);
   appendChildren(
     container,
-    test,
+    actions,
     createElement(
       'p',
-      'tc-option-copy',
-      'The sample sends only example text to this provider and may incur a small usage charge.'
+      'tc-field-copy',
+      'Analyze a sample sends a short example clause, not your browsing, and may cost a fraction of a cent.'
     ),
-    sample,
     status
   );
 }
@@ -200,7 +201,7 @@ function renderProviderConfig(
 function createApiKeyField(providerName: ProviderName, draftConfig: ProviderConfig): HTMLElement {
   const field = createElement('div', 'tc-field');
   const inputId = `tc-apikey-${providerName}`;
-  const label = createFieldLabel('API Key', inputId);
+  const label = createFieldLabel('API key', inputId);
   const controls = createElement('div', 'tc-inline-controls');
   const input = createInput(
     'password',

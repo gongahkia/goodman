@@ -42,5 +42,12 @@ export interface PageAnalysisRecord {
   progressPercent?: number | null;
   progressLabel?: string | null;
   progressLogs?: PageAnalysisLogEntry[];
+  largeDocument?: LargeDocumentEstimate | null;
   updatedAt: number;
+}
+
+/** Pending cost confirmation for an agreement that needs many provider requests. */
+export interface LargeDocumentEstimate {
+  chunks: number;
+  requests: number;
 }

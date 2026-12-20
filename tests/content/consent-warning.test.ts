@@ -18,7 +18,7 @@ describe('consent warning badge', () => {
 
     const host = getHost();
     const badge = getBadge(host);
-    expect(badge?.textContent).toContain('HIGH consent pattern');
+    expect(badge?.textContent).toContain('High-risk consent pattern');
     expect(badge?.textContent).toContain('Evidence: Found "Accept All Cookies" without a visible reject-all action.');
   });
 

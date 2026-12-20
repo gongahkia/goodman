@@ -195,7 +195,7 @@ describe('shared storage', () => {
 
     await runMigrations();
 
-    expect(mockStorage.storageVersion).toBe(4);
+    expect(mockStorage.storageVersion).toBe(5);
     expect(mockStorage.settings).toMatchObject({
       activeProvider: DEFAULT_SETTINGS.activeProvider,
       providers: {
@@ -209,6 +209,27 @@ describe('shared storage', () => {
     expect(
       (mockStorage.settings as { providers: Record<string, unknown> }).providers.hosted
     ).toBeUndefined();
+  });
+
+  it('replaces retired default models only where the user kept the old default', async () => {
+    mockStorage.storageVersion = 4;
+    mockStorage.settings = {
+      ...DEFAULT_SETTINGS,
+      providers: {
+        ...DEFAULT_SETTINGS.providers,
+        claude: { apiKey: 'k', model: 'claude-sonnet-4-20250514' },
+        gemini: { apiKey: '', model: 'gemini-1.5-pro' },
+        openai: { apiKey: '', model: 'my-chosen-model' },
+      },
+    };
+
+    await runMigrations();
+
+    const providers = (mockStorage.settings as typeof DEFAULT_SETTINGS).providers;
+    expect(providers.claude).toEqual({ apiKey: 'k', model: 'claude-sonnet-5-5' });
+    expect(providers.gemini.model).toBe(DEFAULT_SETTINGS.providers.gemini.model);
+    expect(providers.openai.model).toBe('my-chosen-model');
+    expect(mockStorage.storageVersion).toBe(5);
   });
 
   it('persists domain notification preferences', async () => {

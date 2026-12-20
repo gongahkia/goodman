@@ -12,30 +12,31 @@ import { isCancelledError, sleepWithAbort } from '@shared/cancellation';
 import type { LLMProvider, Summary, SummarizeOptions } from './types';
 import { parseSummaryResponse } from './response-parser';
 import { fetchBounded } from '@shared/network';
+import { DEFAULT_MODELS, openAIAcceptsTemperature } from './models';
+import { rateLimitSeconds, retryDelayMs } from './retry';
 
 const API_URL = 'https://api.openai.com/v1/chat/completions';
 const MODELS_URL = 'https://api.openai.com/v1/models';
-const MAX_RETRIES = 2;
-const RETRY_DELAYS = [1000, 3000];
 
 export class OpenAIProvider implements LLMProvider {
   name = 'openai';
 
   constructor(
     private apiKey: string,
-    private defaultModel: string = 'gpt-4o',
+    private defaultModel: string = DEFAULT_MODELS.openai,
     private baseUrl: string = API_URL
   ) {}
 
   async summarize(text: string, options: SummarizeOptions): Promise<Result<Summary, TCGuardError>> {
+    const model = options.model || this.defaultModel || DEFAULT_MODELS.openai;
     const body = {
-      model: options.model || this.defaultModel || 'gpt-4o',
+      model,
       messages: [
         { role: 'system', content: options.systemPrompt },
         { role: 'user', content: text },
       ],
-      max_tokens: options.maxTokens,
-      temperature: options.temperature,
+      max_completion_tokens: options.maxTokens, // max_tokens is deprecated and rejected by reasoning models
+      ...(openAIAcceptsTemperature(model) ? { temperature: options.temperature } : {}),
       response_format: { type: 'json_object' },
     };
 
@@ -70,20 +71,13 @@ export class OpenAIProvider implements LLMProvider {
         body: JSON.stringify(body),
       });
 
-      if (response.status === 429) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
+      if (response.status === 429 || response.status >= 500) {
+        const delay = retryDelayMs(response, attempt);
+        if (delay !== null) {
+          await sleepWithAbort(delay, signal);
           return this.makeRequestWithRetry(body, attempt + 1, signal);
         }
-        const retryAfter = parseInt(response.headers.get('retry-after') ?? '60', 10);
-        return err(new RateLimitError('OpenAI', retryAfter));
-      }
-
-      if (response.status >= 500) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
-          return this.makeRequestWithRetry(body, attempt + 1, signal);
-        }
+        if (response.status === 429) return err(new RateLimitError('OpenAI', rateLimitSeconds(response)));
         return err(new ProviderError('OpenAI', `Server error: ${response.status}`));
       }
 

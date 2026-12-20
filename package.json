@@ -16,6 +16,7 @@
     "test:e2e": "playwright test",
     "lint": "eslint src/ server/",
     "typecheck": "tsc --noEmit",
+    "eval": "tsx --tsconfig tsconfig.json eval/run.ts",
     "package:chrome": "pnpm build && node scripts/package-extension.mjs chrome",
     "package:firefox": "pnpm build:firefox && node scripts/package-extension.mjs firefox"
   },

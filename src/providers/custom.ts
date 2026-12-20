@@ -11,9 +11,8 @@ import { isCancelledError, sleepWithAbort } from '@shared/cancellation';
 import type { LLMProvider, Summary, SummarizeOptions } from './types';
 import { parseSummaryResponse } from './response-parser';
 import { fetchBounded } from '@shared/network';
+import { rateLimitSeconds, retryDelayMs } from './retry';
 
-const MAX_RETRIES = 2;
-const RETRY_DELAYS = [1000, 3000];
 
 export class CustomEndpointProvider implements LLMProvider {
   name = 'custom';
@@ -88,19 +87,14 @@ export class CustomEndpointProvider implements LLMProvider {
         body: JSON.stringify(body),
       });
 
-      if (response.status === 429) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
+      if (response.status === 429 || response.status >= 500) {
+        const delay = retryDelayMs(response, attempt);
+        if (delay !== null) {
+          await sleepWithAbort(delay, signal);
           return this.makeRequestWithRetry(url, body, attempt + 1, signal);
         }
-        return err(new RateLimitError('Custom endpoint', 60));
-      }
-
-      if (response.status >= 500) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
-          return this.makeRequestWithRetry(url, body, attempt + 1, signal);
-        }
+        if (response.status === 429)
+          return err(new RateLimitError('Custom endpoint', rateLimitSeconds(response)));
         return err(new ProviderError('Custom endpoint', `Server error: ${response.status}`));
       }
 

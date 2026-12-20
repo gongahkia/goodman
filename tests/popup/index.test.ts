@@ -105,7 +105,7 @@ describe('popup index', () => {
 
     expect(document.body.textContent).toContain('This page asks you to agree to terms.');
     expect(document.body.textContent).toContain('inline');
-    expect(document.body.textContent).toContain('Open Workspace');
+    expect(document.body.textContent).toContain('Open full review');
   });
 
   it('groups red flags by clause taxonomy label', async () => {
@@ -117,7 +117,7 @@ describe('popup index', () => {
     document.dispatchEvent(new Event('DOMContentLoaded'));
     await flush();
 
-    expect(document.body.textContent).toContain('Risk labels are flags, not legal advice.');
+    expect(document.body.textContent).toContain('these flags are not legal advice');
     expect(document.body.textContent).toContain('Arbitration');
     expect(document.querySelector('.tc-flag-preview-row')?.getAttribute('title')).toContain(
       'arbitration'
@@ -135,7 +135,7 @@ describe('popup index', () => {
     await flush();
 
     const viewDetailsButton = Array.from(document.querySelectorAll('button')).find(
-      (button) => button.textContent === 'Open Workspace'
+      (button) => button.textContent === 'Open full review'
     );
 
     viewDetailsButton?.click();
@@ -182,7 +182,7 @@ describe('popup index', () => {
     await flush();
 
     expect(document.body.textContent).toContain('Provider setup required');
-    expect(document.body.textContent).toContain('Open Settings');
+    expect(document.body.textContent).toContain('Open settings');
   });
 
   it('renders legacy consent state as provider setup', async () => {
@@ -200,7 +200,7 @@ describe('popup index', () => {
     await flush();
 
     expect(document.body.textContent).toContain('Provider setup required');
-    expect(document.body.textContent).toContain('Open Settings');
+    expect(document.body.textContent).toContain('Open settings');
   });
 
   it('renders a provider unavailable state from persisted analysis', async () => {
@@ -218,7 +218,7 @@ describe('popup index', () => {
     await flush();
 
     expect(document.body.textContent).toContain('Provider unavailable');
-    expect(document.body.textContent).toContain('Retry');
+    expect(document.querySelector('button[aria-label="Retry"]')).not.toBeNull();
   });
 
   it('renders progress details and live logs while analysis is running', async () => {
@@ -369,7 +369,7 @@ describe('popup index', () => {
     await flush();
 
     const analyzeButton = Array.from(document.querySelectorAll('button')).find(
-      (button) => button.textContent === 'Analyze This Page'
+      (button) => button.textContent === 'Analyze this page'
     );
 
     analyzeButton?.click();
@@ -463,8 +463,7 @@ describe('popup index', () => {
     onActivated?.();
     await flush();
 
-    expect(document.body.textContent).toContain('Second tab terms summary.');
-    expect(document.body.textContent).toContain('second.test');
+    expect(document.body.textContent).toContain('Second tab terms summary.'); // popup no longer shows the domain header
   });
 
   it('opens history for the first pending domain when the banner CTA is clicked', async () => {
@@ -488,18 +487,19 @@ describe('popup index', () => {
 
     await loadPopupModule();
     document.dispatchEvent(new Event('DOMContentLoaded'));
-    await flush();
-
-    const historyButton = Array.from(document.querySelectorAll('button')).find(
-      (button) => button.textContent === 'History'
-    );
-
-    historyButton?.click();
-    await flush();
-
-    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
-      type: 'OPEN_WORKSPACE_SURFACE',
-      payload: { tabId: 7, windowId: undefined, route: 'history', domain: 'other.com' },
+    const historyButton = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>('button[aria-label="Review changes"]');
+      if (!button) throw new Error('Review changes button not rendered yet'); // render depends on async storage reads
+      return button;
     });
+
+    historyButton.click();
+
+    await vi.waitFor(() =>
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: 'OPEN_WORKSPACE_SURFACE',
+        payload: { tabId: 7, windowId: undefined, route: 'history', domain: 'other.com' },
+      })
+    );
   });
 });

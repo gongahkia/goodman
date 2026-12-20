@@ -157,7 +157,7 @@ test('renders a pending tracked-change banner in the popup shell', async () => {
 
   const popup = await openExtensionPage();
   await expect(popup.locator('body')).toContainText('1 domain with T&C changes');
-  await expect(popup.locator('body')).toContainText('History');
+  await expect(popup.getByRole('button', { name: 'Review changes' })).toBeVisible();
 
   await popup.close();
 });
@@ -325,7 +325,7 @@ test('keeps narrow navigation named and settings focused during unrelated page u
   await expect(workspace.getByRole('button', { name: 'History', exact: true })).toBeVisible();
   expect(
     await workspace.locator('body').evaluate((el) => getComputedStyle(el).fontFamily)
-  ).toContain('Arial');
+  ).toContain('system-ui');
   const model = workspace.getByRole('textbox', { name: 'Model', exact: true });
   await model.focus();
   await withWorker((worker) =>
@@ -521,11 +521,24 @@ async function configureFixture(analysisMode: string): Promise<void> {
 }
 
 async function getExtensionWorker(): Promise<ServiceWorker> {
-  return context.serviceWorkers()[0] ?? context.waitForEvent('serviceworker');
+  const workers = context.serviceWorkers().filter((worker) => worker.url().startsWith('chrome-extension://'));
+  return workers.at(-1) ?? context.waitForEvent('serviceworker');
 }
 
+// MV3 workers can be stopped and restarted between tests; retry once on a fresh handle
 async function withWorker<T>(callback: (worker: ServiceWorker) => Promise<T>): Promise<T> {
-  return callback(await getExtensionWorker());
+  try {
+    return await callback(await getExtensionWorker());
+  } catch (error) {
+    if (!/closed|detached|destroyed/i.test(String(error))) throw error;
+    const waker = await context.newPage();
+    await waker.goto(`chrome-extension://${extensionId}/src/popup/index.html`).catch(() => undefined); // wakes the worker
+    try {
+      return await callback(await getExtensionWorker());
+    } finally {
+      await waker.close().catch(() => undefined);
+    }
+  }
 }
 
 async function openExtensionPage(path = 'src/popup/index.html'): Promise<Page> {

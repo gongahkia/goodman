@@ -61,6 +61,8 @@ And yes, feel free to use `Goodman` on the [*Legal Disclaimer* section of this R
 * Background analysis pipeline with cache, single-shot and chunked summarization
 * Persisted `PageAnalysisRecord` state keyed by URL with tab-to-page index.
 * Per-domain version history, summary diffs, text diffs, and notification gating
+* Opt-in per-domain background checks that fingerprint a site's terms page and flag changes, with no provider calls
+* Confirmation before long agreements that would need many provider requests
 
 ## Usage
 
@@ -89,6 +91,13 @@ $ pnpm exec playwright install chromium
 $ pnpm test:e2e
 ```
 
+To measure summary quality against a provider (this makes real, possibly billed API calls, so CI never runs it):
+
+```console
+$ GOODMAN_EVAL_PROVIDER=claude GOODMAN_EVAL_API_KEY=... pnpm eval
+$ GOODMAN_EVAL_PROVIDER=ollama GOODMAN_EVAL_MODEL=llama3.2 pnpm eval
+```
+
 3. Then run the below based on your [current browser](#supported-browsers).
 
 ### Chrome
@@ -110,9 +119,9 @@ $ pnpm test:e2e
 
 | Provider | Type | Default Model | Auth |
 |---|---|---|---|
-| [OpenAI](https://platform.openai.com/) | Cloud API | `gpt-4o` | API key |
-| [Claude](https://docs.anthropic.com/en/api/) | Cloud API | `claude-sonnet-4-20250514` | API key |
-| [Gemini](https://ai.google.dev/) | Cloud API | `gemini-1.5-pro` | API key |
+| [OpenAI](https://platform.openai.com/) | Cloud API | `gpt-6.2-sol` | API key |
+| [Claude](https://docs.anthropic.com/en/api/) | Cloud API | `claude-sonnet-5-5` | API key |
+| [Gemini](https://ai.google.dev/) | Cloud API | `gemini-3.8-flash` | API key |
 | [Ollama](https://ollama.com/) | Local | User-configured | None (local) |
 | [Custom](https://platform.openai.com/docs/api-reference/) | OpenAI-compatible | User-configured | API key + base URL |
 

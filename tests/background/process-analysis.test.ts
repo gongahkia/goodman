@@ -25,7 +25,11 @@ import { getProviderByName } from '@providers/factory';
 import { cacheSummary, computeTextHash, getCachedSummary } from '@summarizer/cache';
 import { chunkedSummarizeWithProvider } from '@summarizer/chunked';
 import { singleShotSummarizeWithProvider } from '@summarizer/singleshot';
-import { cancelPageAnalysis, processPageAnalysis } from '@background/process-analysis';
+import {
+  approveLargeAnalysis,
+  cancelPageAnalysis,
+  processPageAnalysis,
+} from '@background/process-analysis';
 
 const mockSummary: Summary = {
   summary: 'A summary.',
@@ -271,7 +275,7 @@ describe('processPageAnalysis', () => {
       data: mockSummary,
     });
 
-    const longText = Array(1_200)
+    const longText = Array(600) // chunked, but under the large-document guard
       .fill('A long paragraph of legal text with enough characters to force chunking.')
       .join('\n\n');
     const result = await processPageAnalysis({
@@ -287,6 +291,50 @@ describe('processPageAnalysis', () => {
 
     expect(result).toEqual({ ok: true, data: mockSummary });
     expect(chunkedSummarizeWithProvider).toHaveBeenCalledOnce();
+  });
+
+  it('asks before sending a very long agreement to a billed provider', async () => {
+    vi.mocked(getCachedSummary).mockResolvedValue(null);
+    vi.mocked(computeTextHash).mockResolvedValue('largehash01');
+    vi.mocked(getProviderByName).mockResolvedValue({
+      ok: true,
+      data: { name: 'openai', summarize: vi.fn(), validateApiKey: vi.fn() },
+    });
+    vi.mocked(chunkedSummarizeWithProvider).mockResolvedValue({ ok: true, data: mockSummary });
+    vi.mocked(chunkedSummarizeWithProvider).mockClear();
+    const input = {
+      tabId: 91,
+      url: 'https://example.com/very-long-terms',
+      domain: 'example.com',
+      text: Array(4_000)
+        .fill('A long paragraph of legal text with enough characters to force chunking.')
+        .join('\n\n'),
+      provider: 'openai',
+      sourceType: 'linked' as const,
+      detectionType: 'fullpage' as const,
+      confidence: 0.95,
+    };
+
+    const gated = await processPageAnalysis(input);
+    expect(gated.ok).toBe(false);
+    expect(gated.needsConfirmation?.textHash).toBe('largehash01');
+    expect(gated.needsConfirmation?.requests).toBeGreaterThan(9);
+    expect(chunkedSummarizeWithProvider).not.toHaveBeenCalled();
+    const record = (mockStorage.pageAnalysis as Record<string, { status: string; largeDocument?: unknown }>)[
+      input.url
+    ];
+    expect(record?.status).toBe('needs_consent');
+    expect(record?.largeDocument).toMatchObject({ requests: gated.needsConfirmation?.requests });
+
+    approveLargeAnalysis('largehash01');
+    expect(await processPageAnalysis(input)).toEqual({ ok: true, data: mockSummary });
+    expect(chunkedSummarizeWithProvider).toHaveBeenCalledOnce();
+
+    const again = await processPageAnalysis(input); // approval is single-use
+    expect(again.needsConfirmation).toBeDefined();
+
+    const local = await processPageAnalysis({ ...input, provider: 'ollama' });
+    expect(local.ok).toBe(true);
   });
 
   it('persists a needs_provider state when provider configuration is missing', async () => {

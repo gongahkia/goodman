@@ -12,6 +12,7 @@ import { resolveDetectionTextSource } from './extractors/source';
 import { extractElementText } from './extractors/dom-text';
 import { normalizeExtractedText } from './extractors/normalizer';
 import { createOverlay, removeOverlay, createSummaryChip, removeSummaryChip } from './ui/overlay';
+import { highlightQuote } from './ui/highlight';
 import { renderConsentWarningBadge, removeConsentWarningBadge } from './ui/consent-warning';
 import { DEFAULT_SETTINGS, getStorage, getDomainPreferences } from '@shared/storage';
 import type { PageAnalysisRecord } from '@shared/page-analysis';
@@ -47,6 +48,8 @@ onMessage((msg) => {
     clearSurfaces();
     return save({ status: 'cancelled', summary: null, error: null, progressLabel: 'Cancelled' });
   }
+  if (msg.type === 'HIGHLIGHT_QUOTE')
+    return Promise.resolve({ ok: true, data: { found: highlightQuote(msg.payload.quote) } });
   return undefined;
 });
 
@@ -285,7 +288,7 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
     await save({ status, progressLabel: label, progressPercent: 0 });
     createSummaryChip(
       best,
-      `${availableDocuments.length} agreement${availableDocuments.length === 1 ? '' : 's'} · Review`,
+      `found ${availableDocuments.length === 1 ? 'an agreement' : `${availableDocuments.length} agreements`}`,
       () => {
         if (configured) void queue({ explicit: true });
         else
@@ -293,7 +296,8 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
             type: 'OPEN_WORKSPACE_SURFACE',
             payload: { route: 'providers' },
           });
-      }
+      },
+      { action: configured ? 'Analyze' : 'Set up' }
     );
     return { ok: true };
   }
@@ -303,7 +307,7 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
     progressLabel: 'Reading the selected agreement',
     error: null,
   });
-  createSummaryChip(best, 'Reading agreement…', () => {});
+  createSummaryChip(best, 'is reading the agreement…', () => {});
   let text: string;
   let sourceDocument = inferred;
   try {
@@ -334,9 +338,14 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
     throwIfAborted(signal);
     const message = error instanceof Error ? error.message : 'Could not read this agreement.';
     await save({ status: 'extraction_failed', error: message, progressPercent: 100 });
-    createSummaryChip(best, 'Could not read agreement · Retry', () => {
-      void queue({ explicit: true, input: manual });
-    });
+    createSummaryChip(
+      best,
+      'could not read the agreement',
+      () => {
+        void queue({ explicit: true, input: manual });
+      },
+      { action: 'Retry' }
+    );
     return { ok: false, error: message };
   }
   throwIfAborted(signal);
@@ -380,12 +389,36 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
       },
     }),
     signal
-  )) as { ok: boolean; data?: Summary; error?: string };
+  )) as {
+    ok: boolean;
+    data?: Summary;
+    error?: string;
+    needsConfirmation?: { textHash: string; requests: number };
+  };
   throwIfAborted(signal);
+  if (response.needsConfirmation) {
+    const { textHash, requests } = response.needsConfirmation;
+    createSummaryChip(
+      best,
+      `needs ${requests} requests for this long agreement`,
+      () => {
+        void sendToBackground({ type: 'APPROVE_LARGE_ANALYSIS', payload: { textHash } }).then(() =>
+          queue({ explicit: true, input: manual })
+        );
+      },
+      { action: 'Continue' }
+    );
+    return response;
+  }
   if (!response.ok || !response.data) {
-    createSummaryChip(best, 'Analysis unavailable · Retry', () => {
-      void queue({ explicit: true, input: manual });
-    });
+    createSummaryChip(
+      best,
+      'could not analyze the agreement',
+      () => {
+        void queue({ explicit: true, input: manual });
+      },
+      { action: 'Retry' }
+    );
     return response;
   }
   state.summary = response.data;
@@ -393,8 +426,11 @@ async function run(request: Request, signal: AbortSignal): Promise<MessageRespon
   const summary = response.data;
   createSummaryChip(
     best,
-    `${summary.redFlags.length} concern${summary.redFlags.length === 1 ? '' : 's'} · Review`,
-    () => createOverlay(best!, summary, settings.darkMode, sourceDocument)
+    summary.redFlags.length
+      ? `found ${summary.redFlags.length} red flag${summary.redFlags.length === 1 ? '' : 's'}`
+      : 'found no red flags',
+    () => createOverlay(best!, summary, settings.darkMode, sourceDocument),
+    { action: 'Review', tone: summary.redFlags.length ? summary.severity : 'low' }
   );
   return { ok: true, data: summary };
 }

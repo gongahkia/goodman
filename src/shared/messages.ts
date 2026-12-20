@@ -24,6 +24,11 @@ export interface CancelTCMessage {
   payload: { tabId: number; expectedUrl?: string };
 }
 
+export interface HighlightQuoteMessage {
+  type: 'HIGHLIGHT_QUOTE';
+  payload: { quote: string };
+}
+
 export interface ExtractTextMessage {
   type: 'EXTRACT_TEXT';
   payload: { selector: string; url: string };
@@ -103,6 +108,16 @@ export interface ProcessPageAnalysisMessage {
   };
 }
 
+export interface SetTermsMonitorMessage {
+  type: 'SET_TERMS_MONITOR';
+  payload: { domain: string; enabled: boolean };
+}
+
+export interface ApproveLargeAnalysisMessage {
+  type: 'APPROVE_LARGE_ANALYSIS';
+  payload: { textHash: string };
+}
+
 export interface TCChangedMessage {
   type: 'TC_CHANGED';
   payload: { domain: string; diff: unknown };
@@ -117,6 +132,7 @@ export type Message =
   | ManualAnalysisMessage
   | DetectTCMessage
   | CancelTCMessage
+  | HighlightQuoteMessage
   | ExtractTextMessage
   | FetchURLMessage
   | ParsePdfMessage
@@ -129,6 +145,8 @@ export type Message =
   | SavePageAnalysisMessage
   | ProcessPageAnalysisMessage
   | SetTextRetentionMessage
+  | ApproveLargeAnalysisMessage
+  | SetTermsMonitorMessage
   | TCChangedMessage;
 
 export type MessageType = Message['type'];

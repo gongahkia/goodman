@@ -117,10 +117,55 @@ async function createDomainPreferenceRow(domain: string): Promise<HTMLElement> {
     createClauseWatchField(domain, preferences),
     createLanguageField(domain, preferences),
     createIgnorePatternsField(domain, preferences),
-    await createTextRetentionField(domain)
+    await createTextRetentionField(domain),
+    await createTermsMonitorField(domain)
   );
   row.appendChild(body);
   return row;
+}
+
+async function createTermsMonitorField(domain: string): Promise<HTMLElement> {
+  const field = createElement('div', 'tc-field');
+  const label = createElement('label', 'tc-clause-option tc-retention-option');
+  const check = createElement('input') as HTMLInputElement;
+  check.type = 'checkbox';
+  const monitors = await getStorage('termsMonitors');
+  check.checked = monitors.ok && domain in monitors.data;
+  check.setAttribute('aria-label', `${domain} check for terms changes in the background`);
+  const copy = createElement('span', '', 'Check this site\'s terms for changes in the background');
+  const help = createElement(
+    'p',
+    'tc-option-copy',
+    'Off by default. Every few days Goodman downloads the last analyzed agreement page and compares a fingerprint of its text. Nothing is sent to your provider until you choose to re-analyze.'
+  );
+  const status = createElement('p', 'tc-option-copy');
+  status.setAttribute('role', 'status');
+  check.addEventListener('change', () => {
+    const enabled = check.checked;
+    check.disabled = true;
+    status.textContent = 'Saving…';
+    void sendToBackground({ type: 'SET_TERMS_MONITOR', payload: { domain, enabled } })
+      .then((response) => {
+        const result = response as { ok?: boolean; error?: string } | undefined;
+        if (!result || result.ok !== true) throw new Error(result?.error ?? 'Could not save');
+        status.textContent = enabled
+          ? 'Monitoring on. You will see a change badge if the text changes.'
+          : 'Monitoring off.';
+      })
+      .catch((error: unknown) => {
+        check.checked = !enabled;
+        status.textContent =
+          error instanceof Error && error.message !== 'Could not save'
+            ? error.message
+            : 'Could not save this preference. Try again.';
+      })
+      .finally(() => {
+        check.disabled = false;
+      });
+  });
+  appendChildren(label, check, copy);
+  appendChildren(field, label, help, status);
+  return field;
 }
 
 async function createTextRetentionField(domain: string): Promise<HTMLElement> {
