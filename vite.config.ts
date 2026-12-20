@@ -71,5 +71,8 @@ export default defineConfig({
     // Content scripts share the page DOM: root-relative preload links would
     // request extension chunks from the visited website. Use native imports.
     modulePreload: false,
+    rollupOptions: {
+      input: { offscreen: resolve(__dirname, 'src/offscreen/index.html') }, // Chrome DOM_PARSER document
+    },
   },
 });

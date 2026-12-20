@@ -110,7 +110,7 @@ describe('analysis cache identity', () => {
     );
     const result = await processPageAnalysis({
       ...input,
-      text: 'Terms require binding arbitration. '.repeat(2600),
+      text: 'Terms require binding arbitration. '.repeat(1200), // chunked, but under the large-document guard
     });
     expect(result.ok).toBe(true);
     expect(requests.length).toBeGreaterThan(3);

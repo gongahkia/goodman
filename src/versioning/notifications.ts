@@ -9,6 +9,33 @@ import { matchesWatchedClause, type DomainPreferences } from '@shared/domain-pre
 import type { PendingNotification } from '@shared/storage';
 import type { SummaryDiff } from './summary-diff';
 
+/** Text-level change found by background monitoring; no summary diff exists yet. */
+export async function notifyTextChange(domain: string): Promise<boolean> {
+  const settingsResult = await getStorage('settings');
+  if (!settingsResult.ok || !settingsResult.data.notifyOnChange) return false;
+  if (!(await getDomainNotificationPreference(domain))) return false;
+  try {
+    await chrome.action.setBadgeText({ text: '!' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
+  } catch (e) {
+    console.warn('[Goodman] failed to set notification badge:', e);
+  }
+  return withStorageLock('pendingNotifications', async () => {
+    const notificationsResult = await getStorage('pendingNotifications');
+    if (!notificationsResult.ok) return false;
+    await setStorage(
+      'pendingNotifications',
+      upsertPendingNotification(notificationsResult.data, {
+        domain,
+        addedRedFlags: 0,
+        timestamp: Date.now(),
+        viewed: false,
+      })
+    );
+    return true;
+  });
+}
+
 export async function notifyChange(domain: string, diff: SummaryDiff): Promise<boolean> {
   const settingsResult = await getStorage('settings');
   if (!settingsResult.ok) return false;

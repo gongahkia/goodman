@@ -260,7 +260,7 @@ describe('persisted agreement comparison and privacy', () => {
       ],
     };
     await runMigrations();
-    expect(mockStorage.storageVersion).toBe(4);
+    expect(mockStorage.storageVersion).toBe(5);
     expect(JSON.stringify(mockStorage.versionHistory)).not.toContain('You may cancel');
     expect(JSON.stringify(mockStorage.versionHistory)).not.toContain('opaque private text');
     expect(await getVersionHistory(domain)).toMatchObject([

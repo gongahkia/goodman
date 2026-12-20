@@ -7,3 +7,4 @@ dist/
 AGENTS.md
 test-results/
 playwright-report/
+eval-results/

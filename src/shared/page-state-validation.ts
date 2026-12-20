@@ -1,5 +1,5 @@
 import type { PageAnalysisLogEntry, PageAnalysisRecord } from './page-analysis';
-import type { PendingNotification } from './storage';
+import type { PendingNotification, TermsMonitor } from './storage';
 import { copyStoredSummary, isStoredSummary } from './summary-validation';
 import { normalizeDocument } from './documents';
 
@@ -100,10 +100,17 @@ export function normalizePageAnalysis(value: unknown): Record<string, PageAnalys
           }
         : {}),
       ...('progressLogs' in raw ? { progressLogs: normalizeLogs(raw.progressLogs) } : {}),
+      ...(isLargeDocumentEstimate(raw.largeDocument) ? { largeDocument: raw.largeDocument } : {}),
     };
     entries.push([key, record]);
   }
   return Object.fromEntries(entries);
+}
+
+function isLargeDocumentEstimate(value: unknown): value is { chunks: number; requests: number } {
+  if (!value || typeof value !== 'object') return false;
+  const { chunks, requests } = value as Record<string, unknown>;
+  return Number.isInteger(chunks) && Number.isInteger(requests) && (chunks as number) > 0 && (requests as number) > 0;
 }
 
 export function normalizePageAnalysisTabs(value: unknown): Record<string, string> {
@@ -134,6 +141,29 @@ function normalizeLogs(value: unknown): PageAnalysisLogEntry[] {
       progress: percent(log.progress),
       level: log.level,
     }));
+}
+
+export function normalizeTermsMonitors(value: unknown): Record<string, TermsMonitor> {
+  if (!object(value)) return {};
+  const monitors: Record<string, TermsMonitor> = {};
+  for (const [domain, raw] of Object.entries(value).slice(0, 200)) {
+    if (!object(raw) || domain.length > 253 || typeof raw.url !== 'string' || raw.url.length > 4096)
+      continue;
+    try {
+      const url = new URL(raw.url);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+    } catch {
+      continue;
+    }
+    monitors[domain] = {
+      url: raw.url,
+      baselineHash: typeof raw.baselineHash === 'string' ? raw.baselineHash.slice(0, 128) : null,
+      lastCheckedAt: finite(raw.lastCheckedAt) ? raw.lastCheckedAt : 0,
+      lastChangedAt: finite(raw.lastChangedAt) ? raw.lastChangedAt : null,
+      failures: Number.isSafeInteger(raw.failures) ? Math.max(0, raw.failures as number) : 0,
+    };
+  }
+  return monitors;
 }
 
 export function normalizePendingNotifications(value: unknown): PendingNotification[] {

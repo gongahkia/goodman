@@ -1,3 +1,4 @@
+import { FONT_SANS, getTokenStyles } from './tokens';
 import type { ScoredDetection } from '@content/detectors/scoring';
 import type { Summary } from '@providers/types';
 import type { DarkPatternFinding, DarkPatternSeverity } from '@shared/dark-patterns';
@@ -44,7 +45,7 @@ export async function renderConsentWarningBadge(
 
   const label = document.createElement('div');
   label.className = 'goodman-consent-warning-label';
-  label.textContent = `${severity.toUpperCase()} consent pattern`;
+  label.textContent = `${severity.charAt(0).toUpperCase()}${severity.slice(1)}-risk consent pattern`;
 
   const body = document.createElement('p');
   body.className = 'goodman-consent-warning-copy';
@@ -116,58 +117,23 @@ function toSingleLine(text: string): string {
 function getConsentWarningStyles(): string {
   return `
     :host { all: initial; }
+    ${getTokenStyles()}
     .goodman-consent-warning {
-      --warn-low: #3f8f63;
-      --warn-medium: #b07b12;
-      --warn-high: #b54745;
-      box-sizing: border-box;
-      width: min(320px, calc(100vw - 24px));
-      padding: 10px 12px;
-      border-radius: 12px;
-      font-family: "DM Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, sans-serif;
-      font-size: 12px;
-      line-height: 1.45;
-      pointer-events: none;
-      box-shadow: 0 8px 22px rgba(15, 15, 15, 0.14);
+      box-sizing: border-box; width: min(320px, calc(100vw - 24px)); padding: 10px 12px 10px 14px;
+      border-radius: 8px; border: 1px solid var(--g-rule);
+      background: var(--g-paper); color: var(--g-ink); box-shadow: var(--g-shadow);
+      font-family: ${FONT_SANS}; font-size: 12.5px; line-height: 1.45; pointer-events: none;
     }
-    .tc-theme-light {
-      color: #2f2d29;
-      background: #fffbf5;
-      border: 1px solid #e4d7c4;
-    }
-    .tc-theme-dark {
-      color: #eee8dd;
-      background: #28231d;
-      border: 1px solid #514333;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-    }
-    .goodman-consent-warning--low { border-left: 4px solid var(--warn-low); }
-    .goodman-consent-warning--medium { border-left: 4px solid var(--warn-medium); }
-    .goodman-consent-warning--high { border-left: 4px solid var(--warn-high); }
-    .goodman-consent-warning-label {
-      margin-bottom: 4px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-    }
-    .goodman-consent-warning-copy { margin: 0; }
+    .goodman-consent-warning-label { margin-bottom: 3px; font-weight: 650; }
+    .goodman-consent-warning--low .goodman-consent-warning-label { color: var(--g-low); }
+    .goodman-consent-warning--medium .goodman-consent-warning-label { color: var(--g-medium); }
+    .goodman-consent-warning--high .goodman-consent-warning-label { color: var(--g-high); }
+    .goodman-consent-warning-copy { margin: 0; color: var(--g-ink-2); }
     .goodman-consent-warning-dismiss {
-      margin-top: 8px;
-      padding: 0;
-      border: 0;
-      background: transparent;
-      color: inherit;
-      font: inherit;
-      font-weight: 700;
-      text-decoration: underline;
-      text-underline-offset: 2px;
-      cursor: pointer;
-      pointer-events: auto;
+      margin-top: 8px; padding: 0; border: 0; background: transparent; color: var(--g-ink); font: inherit; font-weight: 600;
+      text-decoration: underline; text-underline-offset: 2px; cursor: pointer; pointer-events: auto;
     }
-    .goodman-consent-warning-dismiss:focus-visible {
-      outline: 2px solid currentColor;
-      outline-offset: 2px;
-      border-radius: 4px;
-    }
+    .goodman-consent-warning-dismiss:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: 2px; }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
   `;
 }

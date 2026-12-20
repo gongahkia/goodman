@@ -25,6 +25,33 @@ const VALID_CATEGORIES: RedFlagCategory[] = [
 const VALID_SEVERITIES: Severity[] = ['low', 'medium', 'high', 'critical'];
 const VALID_FLAG_SEVERITIES: RedFlagSeverity[] = ['low', 'medium', 'high'];
 
+/** JSON schema for provider structured-output modes; mirrors SYSTEM_PROMPT's shape. */
+export const SUMMARY_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    tldr: { type: 'string' },
+    summary: { type: 'string' },
+    keyPoints: { type: 'array', items: { type: 'string' } },
+    redFlags: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: VALID_CATEGORIES },
+          description: { type: 'string' },
+          severity: { type: 'string', enum: VALID_FLAG_SEVERITIES },
+          quote: { type: 'string' },
+        },
+        required: ['category', 'description', 'severity', 'quote'],
+        additionalProperties: false,
+      },
+    },
+    severity: { type: 'string', enum: VALID_SEVERITIES },
+  },
+  required: ['tldr', 'summary', 'keyPoints', 'redFlags', 'severity'],
+  additionalProperties: false,
+} as const;
+
 export function parseSummaryResponse(raw: string): Result<Summary, TCGuardError> {
   try {
     const cleaned = extractJsonObject(raw);

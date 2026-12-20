@@ -2,7 +2,7 @@ import { chunkText } from '@shared/chunker';
 import { resolveAnalysisContext } from '@summarizer/context';
 import type { Summary, SummarizeOptions } from '@providers/types';
 import { isCancelledError, sleepWithAbort, throwIfAborted } from '@shared/cancellation';
-import { MAX_INPUT_TEXT_LENGTH } from '@shared/constants';
+import { LARGE_DOCUMENT_CHUNK_THRESHOLD, MAX_INPUT_TEXT_LENGTH } from '@shared/constants';
 import { CancelledError } from '@shared/errors';
 import { appendProgressLog } from '@shared/analysis-progress';
 import type {
@@ -46,6 +46,22 @@ interface ProcessPageAnalysisResult {
   data?: Summary;
   error?: string;
   cancelled?: boolean;
+  needsConfirmation?: { textHash: string; requests: number };
+}
+
+const UNBILLED_PROVIDERS = new Set(['ollama', 'fixture']); // local/test providers skip the cost guard
+const largeAnalysisApprovals = new Map<string, number>(); // textHash -> approval time
+const LARGE_APPROVAL_TTL_MS = 10 * 60 * 1000;
+
+/** Record the user's go-ahead to analyze a large agreement; consumed by the next matching run. */
+export function approveLargeAnalysis(textHash: string): void {
+  largeAnalysisApprovals.set(textHash, Date.now());
+}
+
+function consumeLargeAnalysisApproval(textHash: string): boolean {
+  const approvedAt = largeAnalysisApprovals.get(textHash);
+  largeAnalysisApprovals.delete(textHash);
+  return approvedAt !== undefined && Date.now() - approvedAt < LARGE_APPROVAL_TTL_MS;
 }
 
 const MAX_CONCURRENT_LLM = 2;
@@ -139,6 +155,7 @@ export async function processPageAnalysis(
       textHash: string | null;
       summary: Summary | null;
       error: string | null;
+      largeDocument?: PageAnalysisRecord['largeDocument'];
     },
     progressPercent: number,
     progressLabel: string,
@@ -251,6 +268,28 @@ export async function processPageAnalysis(
     }
 
     const chunks = chunkText(input.text);
+    if (
+      chunks.length > LARGE_DOCUMENT_CHUNK_THRESHOLD &&
+      !UNBILLED_PROVIDERS.has(input.provider) &&
+      !consumeLargeAnalysisApproval(textHash)
+    ) {
+      const requests = chunks.length + 1; // one per chunk plus the merge request
+      const error = `This agreement is long: about ${requests} provider requests (${chunks.length} sections plus a merge). Confirm to continue.`;
+      await persistAnalysisUpdate(
+        {
+          status: 'needs_consent',
+          textHash,
+          summary: null,
+          error,
+          largeDocument: { chunks: chunks.length, requests },
+        },
+        0,
+        'Large agreement: confirm before analyzing',
+        error,
+        'warning'
+      );
+      return { ok: false, error, needsConfirmation: { textHash, requests } };
+    }
     const summarizeMetadata = buildSummarizeMetadata(input);
     if (activeLlmRequests >= MAX_CONCURRENT_LLM) {
       await persistAnalysisUpdate(
@@ -456,6 +495,7 @@ function buildPageAnalysisRecord(
     progressPercent?: number | null;
     progressLabel?: string | null;
     progressLogs?: PageAnalysisLogEntry[];
+    largeDocument?: PageAnalysisRecord['largeDocument'];
   }
 ): PageAnalysisRecord {
   return {
@@ -483,6 +523,7 @@ function buildPageAnalysisRecord(
     progressPercent: overrides.progressPercent ?? null,
     progressLabel: overrides.progressLabel ?? null,
     progressLogs: overrides.progressLogs ?? [],
+    ...(overrides.largeDocument ? { largeDocument: overrides.largeDocument } : {}),
     updatedAt: Date.now(),
   };
 }

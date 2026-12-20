@@ -11,22 +11,22 @@ import { isCancelledError, sleepWithAbort } from '@shared/cancellation';
 import type { LLMProvider, Summary, SummarizeOptions } from './types';
 import { parseSummaryResponse } from './response-parser';
 import { fetchBounded } from '@shared/network';
+import { rateLimitSeconds, retryDelayMs } from './retry';
+import { DEFAULT_MODELS } from './models';
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-const MAX_RETRIES = 2;
-const RETRY_DELAYS = [1000, 3000];
 
 export class GeminiProvider implements LLMProvider {
   name = 'gemini';
 
   constructor(
     private apiKey: string,
-    private defaultModel: string = 'gemini-1.5-pro'
+    private defaultModel: string = DEFAULT_MODELS.gemini
   ) {}
 
   async summarize(text: string, options: SummarizeOptions): Promise<Result<Summary, TCGuardError>> {
-    const model = options.model || this.defaultModel || 'gemini-1.5-pro';
-    const url = `${BASE_URL}/models/${model}:generateContent?key=${this.apiKey}`;
+    const model = options.model || this.defaultModel || DEFAULT_MODELS.gemini;
+    const url = `${BASE_URL}/models/${encodeURIComponent(model)}:generateContent`; // key goes in a header, never the URL
 
     const body = {
       systemInstruction: { parts: [{ text: options.systemPrompt }] },
@@ -43,8 +43,7 @@ export class GeminiProvider implements LLMProvider {
 
   async validateApiKey(key: string): Promise<boolean> {
     try {
-      const url = `${BASE_URL}/models?key=${key}`;
-      const response = await fetchBounded(url);
+      const response = await fetchBounded(`${BASE_URL}/models`, { headers: { 'x-goog-api-key': key } });
       return response.ok;
     } catch (e) {
       console.warn('[Goodman] Gemini API key validation failed:', e);
@@ -61,24 +60,19 @@ export class GeminiProvider implements LLMProvider {
     try {
       const response = await fetchBounded(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
         signal,
         body: JSON.stringify(body),
       });
 
-      if (response.status === 429) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
+      if (response.status === 429 || response.status >= 500) {
+        const delay = retryDelayMs(response, attempt);
+        if (delay !== null) {
+          await sleepWithAbort(delay, signal);
           return this.makeRequestWithRetry(url, body, attempt + 1, signal);
         }
-        return err(new RateLimitError('Gemini', 60));
-      }
-
-      if (response.status >= 500) {
-        if (attempt < MAX_RETRIES) {
-          await sleepWithAbort(RETRY_DELAYS[attempt] ?? 3000, signal);
-          return this.makeRequestWithRetry(url, body, attempt + 1, signal);
-        }
+        if (response.status === 429)
+          return err(new RateLimitError('Gemini', rateLimitSeconds(response)));
         return err(new ProviderError('Gemini', `Server error: ${response.status}`));
       }
 

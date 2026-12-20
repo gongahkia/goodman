@@ -39,6 +39,13 @@ export async function extractLinkedText(
   }
 }
 
+/** Same main-content extraction as linked pages; needs DOMParser (page, offscreen doc, Firefox background). */
+export function extractTextFromMarkup(markup: string, mime?: string): string {
+  if (mime === 'text/plain') return normalizeExtractedText(markup).text;
+  const doc = new DOMParser().parseFromString(markup, 'text/html');
+  return normalizeExtractedText(extractMainContent(doc)).text;
+}
+
 function extractMainContent(doc: Document): string {
   const selectors = ['main', 'article', '[role="main"]', 'body'];
   for (const selector of selectors) {

@@ -51,7 +51,7 @@ const baseManifest = {
 function getChromeManifest() {
   return {
     ...baseManifest,
-    permissions: [...baseManifest.permissions, 'sidePanel'],
+    permissions: [...baseManifest.permissions, 'sidePanel', 'offscreen'], // offscreen: DOM parsing for opt-in terms monitoring
     side_panel: {
       default_path: 'src/popup/index.html#panel',
     },

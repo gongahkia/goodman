@@ -21,13 +21,24 @@ import {
   withStorageLock,
 } from '@shared/storage';
 // chrome.runtime.MessageSender replaced with chrome.runtime.MessageSender
-import { cancelPageAnalysis, discardPageAnalysis, processPageAnalysis } from './process-analysis';
+import {
+  approveLargeAnalysis,
+  cancelPageAnalysis,
+  discardPageAnalysis,
+  processPageAnalysis,
+} from './process-analysis';
 import { singleShotSummarizeWithProvider } from '@summarizer/singleshot';
 import { pruneCache } from '@summarizer/cache';
 import { fetchBounded } from '@shared/network';
 import { MAX_INPUT_TEXT_LENGTH } from '@shared/constants';
 import { setTextRetention } from '@versioning/schema';
 import { handleParsePdf } from './parse-pdf';
+import {
+  registerTermsMonitorAlarm,
+  runTermsMonitors,
+  setTermsMonitor,
+  TERMS_MONITOR_ALARM,
+} from './terms-monitor';
 import { normalizeDocument, mergeDocuments } from '@shared/documents';
 
 registerTabCleanup();
@@ -71,11 +82,38 @@ onMessage(
         return handleSummarize(msg.payload);
       case 'SET_TEXT_RETENTION':
         return handleSetTextRetention(msg.payload, sender);
+      case 'APPROVE_LARGE_ANALYSIS':
+        return handleApproveLargeAnalysis(msg.payload);
+      case 'SET_TERMS_MONITOR':
+        return handleSetTermsMonitor(msg.payload, sender);
       default:
         return undefined;
     }
   }
 );
+
+async function handleSetTermsMonitor(
+  payload: { domain: string; enabled: boolean },
+  sender: chrome.runtime.MessageSender
+): Promise<MessageResponse> {
+  if (
+    !sender.url?.startsWith(chrome.runtime.getURL('')) || // extension UI only, never page content
+    !payload ||
+    typeof payload.domain !== 'string' ||
+    payload.domain.length > 253 ||
+    typeof payload.enabled !== 'boolean'
+  )
+    return { ok: false, error: 'Change monitoring from Goodman settings.' };
+  const result = await setTermsMonitor(payload.domain, payload.enabled);
+  return result.ok ? { ok: true, data: { url: result.url } } : result;
+}
+
+async function handleApproveLargeAnalysis(payload: { textHash: string }): Promise<MessageResponse> {
+  if (!payload || typeof payload.textHash !== 'string' || !/^[\w-]{8,128}$/.test(payload.textHash))
+    return { ok: false, error: 'Invalid approval' };
+  approveLargeAnalysis(payload.textHash);
+  return { ok: true, data: null };
+}
 
 async function handleSetTextRetention(
   payload: { domain: string; enabled: boolean },
@@ -299,6 +337,9 @@ async function handleProcessPageAnalysis(
     return { ok: false, error: result.error ?? 'Analysis cancelled.', cancelled: true };
   }
 
+  if (result.needsConfirmation)
+    return { ok: false, error: result.error, needsConfirmation: result.needsConfirmation };
+
   if (!result.ok) {
     console.error('[Goodman] analysis failed:', result.error);
     return { ok: false, error: result.error ?? 'Failed to process page analysis' };
@@ -351,12 +392,15 @@ function resolveTabId(fallbackTabId: number, sender: chrome.runtime.MessageSende
 
 function registerKeepAlive(): void {
   if (!chrome.alarms) return;
-  chrome.alarms.create('keepalive', { periodInMinutes: 0.4 });
+  chrome.alarms.create('keepalive', { periodInMinutes: 0.5 }); // Chrome enforces a 30s minimum
+  registerTermsMonitorAlarm();
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'keepalive')
       void prunePageAnalysisState().catch((e) =>
         console.warn('[Goodman] keepalive prune failed:', e)
       );
+    if (alarm.name === TERMS_MONITOR_ALARM)
+      void runTermsMonitors().catch((e) => console.warn('[Goodman] terms monitor run failed:', e));
   });
 }
 
